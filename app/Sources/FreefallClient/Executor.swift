@@ -85,7 +85,7 @@ public final class Executor {
     /// click now, front to back, marked when the target owns it; nil when the
     /// target is not running. Replaceable in tests.
     public lazy var windowStack: () -> [StackedWindow]? = { [unowned self] in
-        guard let name = self.targetApp, let pid = Apps.find(name)?.processIdentifier else { return nil }
+        guard let name = self.targetApp, let pid = Apps.pid(of: Apps.find(name)) else { return nil }
         guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
             return []
         }
@@ -137,7 +137,7 @@ public final class Executor {
     }
 
     /// The frontmost app's pid: where drive-mode key events land.
-    public var frontmostPID: () -> pid_t? = { Apps.frontmost?.processIdentifier }
+    public var frontmostPID: () -> pid_t? = { Apps.pid(of: Apps.frontmost) }
     /// Private mode: the process instance capture is bound to (the app the
     /// user shares). The session sets it; nil falls back to the target app
     /// by name, taken once per command.
@@ -147,7 +147,7 @@ public final class Executor {
 
     func keyTarget() -> ProcessIdentity? {
         if let bound = boundTarget() { return bound }
-        return targetApp.flatMap { Apps.find($0)?.processIdentifier }.flatMap { ProcessIdentity.of($0) }
+        return targetApp.flatMap { Apps.pid(of: Apps.find($0)) }.flatMap { ProcessIdentity.of($0) }
     }
 
     struct TargetLeftFront: Error {}
@@ -230,7 +230,7 @@ public final class Executor {
 
     public func targetPID(at point: CGPoint?) -> pid_t? {
         if let name = targetApp {
-            return Apps.find(name)?.processIdentifier
+            return Apps.pid(of: Apps.find(name))
         }
         if let p = point, let pid = Apps.pidAt(p, excluding: [ownPID]) { return pid }
         if let path = launchingPath {
@@ -242,7 +242,7 @@ public final class Executor {
             return pid
         }
         if let last = lastPID { return last }
-        if let f = Apps.frontmost?.processIdentifier, f != ownPID { return f }
+        if let f = Apps.pid(of: Apps.frontmost), f != ownPID { return f }
         return nil
     }
 
@@ -907,7 +907,7 @@ public final class Executor {
             ExecOutcome(ok: false, error: why, via: "none", observed: detail.map { ["detail": $0] } ?? [:])
         }
         if mode == .guide && !cmd.isGuideSafe { return fail(Self.guideRefusal) }
-        guard let name = targetApp, let pid = Apps.find(name)?.processIdentifier else { return fail("no_target_app") }
+        guard let name = targetApp, let pid = Apps.pid(of: Apps.find(name)) else { return fail("no_target_app") }
         guard expected.pid == pid, node.pid == pid else { return fail("off_target_element") }
         let now = ElementReader.snapshot(node)
         if let why = ElementCheck.changed(expected, now) { return fail("stale_target", why) }
