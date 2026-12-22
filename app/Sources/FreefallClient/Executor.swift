@@ -242,7 +242,7 @@ public final class Executor {
             return pid
         }
         if let last = lastPID { return last }
-        if let f = Apps.pid(of: Apps.frontmost), f != ownPID { return f }
+        if let f = frontmostPID(), f != ownPID { return f }
         return nil
     }
 
@@ -810,25 +810,14 @@ public final class Executor {
             launchingPath = nil
             switch target {
             case .app(let path):
-                // NSWorkspace's list of running apps catches up on the main
-                // run loop, after the launch completes: an app that was not
-                // running can be missing from it here. Keys then went to the
-                // app in front ("open calculator and add 2 and 2" typed into
-                // Finder, public benchmark). Its keys wait for it instead.
-                if let pid = runningPID(path) {
-                    lastPID = pid
-                } else {
-                    lastPID = nil
-                    launchingPath = path
-                }
+                trackLaunch(path)
             case .link(let url, let browser):
-                // A following key must not go to the app used before the link.
-                lastPID = (browser ?? defaultHandler(url)).flatMap { runningPID($0.path) }
+                trackLaunch((browser ?? defaultHandler(url))?.path)
             case .folder: break
             }
         }
         var observed = ["open": kind]
-        if mode == .drive, case .app(let path) = target, let pid = runningPID(path),
+        if mode == .drive, case .app(let path) = target, let pid = validRunningPID(path),
            let app = NSRunningApplication(processIdentifier: pid), app.bundleURL?.path == path {
             observed["opened_app"] = app.localizedName
         }
@@ -866,7 +855,20 @@ public final class Executor {
     /// The running process for an app bundle path. Replaceable in tests.
     public var runningPID: (String) -> pid_t? = { path in
         let url = URL(fileURLWithPath: path).standardizedFileURL
-        return NSWorkspace.shared.runningApplications.first { $0.bundleURL?.standardizedFileURL == url }?.processIdentifier
+        let app = NSWorkspace.shared.runningApplications.first { $0.bundleURL?.standardizedFileURL == url }
+        return Apps.pid(of: app)
+    }
+
+    private func validRunningPID(_ path: String) -> pid_t? {
+        guard let pid = runningPID(path), pid > 0 else { return nil }
+        return pid
+    }
+
+    // NSWorkspace may report the app before it has a usable PID. Keep the
+    // path pending so keys cannot fall through to the app in front.
+    private func trackLaunch(_ path: String?) {
+        lastPID = path.flatMap(validRunningPID)
+        launchingPath = lastPID == nil ? path : nil
     }
 
     /// The app a Background `open` launched that was not in the running list
@@ -879,7 +881,7 @@ public final class Executor {
     func waitRunning(_ path: String) -> pid_t? {
         let deadline = Date().addingTimeInterval(launchWait)
         while true {
-            if let pid = runningPID(path) { return pid }
+            if let pid = validRunningPID(path) { return pid }
             if Date() >= deadline { return nil }
             usleep(50_000)
         }
